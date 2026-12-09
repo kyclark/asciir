@@ -1,76 +1,105 @@
 use anyhow::{bail, Result};
 use clap::Parser;
+use std::{
+    io::{self, Write},
+    process::ExitCode,
+};
 use transpose::transpose;
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
 /// Print ASCII table/values
 pub struct Args {
-    /// Input file(s)
+    /// Characters or codepoints (0-127) to convert [default: print the table]
     #[arg(value_name = "VAL")]
     values: Vec<String>,
 }
 
-#[derive(Debug, PartialEq)]
-struct Convert {
-    codepoint: u8,
-    character: char,
+/// The standard names of the characters with no visible form: the control
+/// characters 0-31, then space (32); DEL (127) is handled in `name`.
+const NAMES: [&str; 33] = [
+    "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "BEL", "BS", "HT", "LF",
+    "VT", "FF", "CR", "SO", "SI", "DLE", "DC1", "DC2", "DC3", "DC4", "NAK",
+    "SYN", "ETB", "CAN", "EM", "SUB", "ESC", "FS", "GS", "RS", "US", "SP",
+];
+
+// --------------------------------------------------
+/// Prints the table or the conversions and returns the exit code: failure
+/// if any value could not be converted.
+pub fn run(args: Args) -> ExitCode {
+    match print(&args.values, &mut io::stdout().lock()) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        // The reader went away (e.g., `asciir ... | head`): stop quietly.
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 // --------------------------------------------------
-pub fn run(args: Args) -> Result<()> {
-    let values = args.values;
+/// Returns whether every value was converted. Errors go to STDERR, and the
+/// remaining values are still converted.
+fn print(values: &[String], out: &mut impl Write) -> io::Result<bool> {
     if values.is_empty() {
-        print_table()
-    } else {
-        for val in values {
-            match convert(&val) {
-                Ok(translated) => {
-                    let show = if val == translated.character.to_string() {
-                        translated.codepoint.to_string()
-                    } else {
-                        translated.character.to_string()
-                    };
-                    println!("{val:>3} = {show}");
-                }
-                Err(e) => eprintln!("{e}"),
+        writeln!(out, "{}", ascii_table().join("\n"))?;
+        return Ok(true);
+    }
+
+    let mut all_ok = true;
+    for val in values {
+        match convert(val) {
+            Ok(line) => writeln!(out, "{line}")?,
+            Err(e) => {
+                // Keep STDOUT and STDERR in order.
+                out.flush()?;
+                eprintln!("{e}");
+                all_ok = false;
             }
         }
     }
-
-    Ok(())
+    Ok(all_ok)
 }
 
 // --------------------------------------------------
-fn convert(val: &str) -> Result<Convert> {
-    match val.parse::<u8>() {
-        Ok(codepoint) => {
-            if (33..127).contains(&codepoint) {
-                Ok(Convert {
-                    codepoint,
-                    character: codepoint as char,
-                })
+/// Converts a character to its codepoint or a codepoint to its character.
+/// A single character, including a digit, is a character; a codepoint
+/// below 10 can be given with a leading zero (e.g., "09").
+fn convert(val: &str) -> Result<String> {
+    let mut chars = val.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => {
+            if c.is_ascii() {
+                let code = c as u8;
+                Ok(format!("{:>3} = {code}", name(code)))
             } else {
-                bail!("Codepoint {codepoint} not in the range 33-126")
+                bail!(r#""{val}" is not an ASCII character"#)
+            }
+        }
+        _ if !val.is_empty() && val.bytes().all(|b| b.is_ascii_digit()) => {
+            match val.parse::<u8>() {
+                Ok(code) if code <= 127 => {
+                    Ok(format!("{code:>3} = {}", name(code)))
+                }
+                _ => bail!("Codepoint {val} not in the range 0-127"),
             }
         }
         _ => {
-            let chars: Vec<_> = val.chars().collect();
-            if chars.len() == 1 {
-                let character = *chars.first().unwrap();
-                if character.is_ascii() {
-                    Ok(Convert {
-                        codepoint: character as u8,
-                        character,
-                    })
-                } else {
-                    bail!("{val} is not an ASCII value")
-                }
-
-            } else {
-                bail!(r#"Input "{val}" must be a single character"#)
-            }
+            bail!(r#"Input "{val}" must be a single character or a codepoint"#)
         }
+    }
+}
+
+// --------------------------------------------------
+/// How a codepoint is shown: the character, or its name if it has no
+/// visible form
+fn name(code: u8) -> String {
+    match code {
+        0..=32 => NAMES[code as usize].to_string(),
+        127 => "DEL".to_string(),
+        _ => (code as char).to_string(),
     }
 }
 
@@ -81,64 +110,81 @@ fn ascii_table() -> Vec<String> {
     transpose(&range, &mut nums, 19, 5);
     let vals: Vec<String> = nums
         .iter()
-        .map(|&i| {
-            format!(
-                "{i:3}: {}",
-                if i == 127 {
-                    "DEL".to_string()
-                } else {
-                    std::char::from_u32(i).unwrap().to_string()
-                }
-            )
-        })
+        .map(|&i| format!("{i:3}: {}", name(i as u8)))
         .collect();
 
     vals.chunks(5).map(|v| v.join("  ")).collect()
 }
 
 // --------------------------------------------------
-fn print_table() {
-    println!("{}", ascii_table().join("\n"))
-}
-
-// --------------------------------------------------
 #[cfg(test)]
 mod tests {
-    use super::{convert, ascii_table, Convert};
+    use super::{ascii_table, convert, name};
     use pretty_assertions::assert_eq;
 
     #[test]
     fn test_convert() {
-        let res = convert("0");
-        assert!(res.is_err());
+        let ok = |val: &str| convert(val).unwrap();
+        let err = |val: &str| convert(val).unwrap_err().to_string();
 
-        let res = convert("127");
-        assert!(res.is_err());
+        // Characters, including digits and invisible ones
+        assert_eq!(ok("!"), "  ! = 33");
+        assert_eq!(ok("~"), "  ~ = 126");
+        assert_eq!(ok("5"), "  5 = 53");
+        assert_eq!(ok("0"), "  0 = 48");
+        assert_eq!(ok(" "), " SP = 32");
+        assert_eq!(ok("\t"), " HT = 9");
+        assert_eq!(ok("\x7f"), "DEL = 127");
 
-        let res = convert("256");
-        assert!(res.is_err());
+        // Codepoints, two or more digits
+        assert_eq!(ok("33"), " 33 = !");
+        assert_eq!(ok("126"), "126 = ~");
+        assert_eq!(ok("32"), " 32 = SP");
+        assert_eq!(ok("127"), "127 = DEL");
+        assert_eq!(ok("00"), "  0 = NUL");
+        assert_eq!(ok("09"), "  9 = HT");
+        assert_eq!(ok("010"), " 10 = LF");
 
-        let res = convert("");
-        assert!(res.is_err());
+        // Errors
+        assert_eq!(err("128"), "Codepoint 128 not in the range 0-127");
+        assert_eq!(err("256"), "Codepoint 256 not in the range 0-127");
+        assert_eq!(
+            err("99999999999999999999"),
+            "Codepoint 99999999999999999999 not in the range 0-127"
+        );
+        assert_eq!(err("😁"), r#""😁" is not an ASCII character"#);
+        assert_eq!(err("é"), r#""é" is not an ASCII character"#);
+        assert_eq!(
+            err(""),
+            r#"Input "" must be a single character or a codepoint"#
+        );
+        assert_eq!(
+            err("Hey"),
+            r#"Input "Hey" must be a single character or a codepoint"#
+        );
+        assert_eq!(
+            err("+5"),
+            r#"Input "+5" must be a single character or a codepoint"#
+        );
+        assert_eq!(
+            err("-1"),
+            r#"Input "-1" must be a single character or a codepoint"#
+        );
+    }
 
-        let res = convert("😁");
-        assert!(res.is_err());
-
-        let res = convert("33");
-        assert!(res.is_ok());
-        assert_eq!(res.unwrap(), Convert { codepoint: 33, character: '!'});
-
-        let res = convert("!");
-        assert!(res.is_ok());
-        assert_eq!(res.unwrap(), Convert { codepoint: 33, character: '!'});
-
-        let res = convert("126");
-        assert!(res.is_ok());
-        assert_eq!(res.unwrap(), Convert { codepoint: 126, character: '~'});
-
-        let res = convert("~");
-        assert!(res.is_ok());
-        assert_eq!(res.unwrap(), Convert { codepoint: 126, character: '~'});
+    #[test]
+    fn test_name() {
+        assert_eq!(name(0), "NUL");
+        assert_eq!(name(9), "HT");
+        assert_eq!(name(31), "US");
+        assert_eq!(name(32), "SP");
+        assert_eq!(name(33), "!");
+        assert_eq!(name(126), "~");
+        assert_eq!(name(127), "DEL");
+        // Every codepoint has a name
+        for code in 0..=127 {
+            assert!(!name(code).is_empty());
+        }
     }
 
     #[test]

@@ -1,5 +1,19 @@
 # Rust program to print ASCII table/values
 
+## Install
+
+With Cargo:
+
+```
+$ cargo install asciir
+```
+
+Or, without a Rust toolchain, download a prebuilt binary for Linux,
+macOS, or Windows from the
+[GitHub releases](https://github.com/kyclark/asciir/releases).
+
+## Usage
+
 ```
 $ asciir -h
 Print ASCII table/values
@@ -7,7 +21,7 @@ Print ASCII table/values
 Usage: asciir [VAL]...
 
 Arguments:
-  [VAL]...  Input file(s)
+  [VAL]...  Characters or codepoints (0-127) to convert [default: print the table]
 
 Options:
   -h, --help     Print help
@@ -47,15 +61,34 @@ $ asciir 35 %
   % = 37
 ```
 
-Arguments that cannot be parsed as a `u8` in the range 33-126 or strings that are not exactly one character or are not ASCII values will be printed to `STDERR`:
+A single character, including a digit, is converted to its codepoint.
+To give a codepoint below 10, use a leading zero:
 
 ```
-$ asciir Hey "" 😁 0 127
-Input "Hey" must be a single character
-Input "" must be a single character
-😁 is not an ASCII value
-Codepoint 0 not in the range 33-126
-Codepoint 127 not in the range 33-126
+$ asciir 5 05
+  5 = 53
+  5 = ENQ
+```
+
+Characters with no visible form, codepoints 0-32 and 127, are shown by their standard names, such as `NUL`, `HT` (tab), `LF` (newline), `SP` (space), and `DEL`:
+
+```
+$ asciir 09 32 127 " "
+  9 = HT
+ 32 = SP
+127 = DEL
+ SP = 32
+```
+
+Values that are not a single ASCII character or a codepoint from 0 to 127 are reported on `STDERR`.
+The other values are still converted, but the exit status is 1:
+
+```
+$ asciir Hey "" 😁 128
+Input "Hey" must be a single character or a codepoint
+Input "" must be a single character or a codepoint
+"😁" is not an ASCII character
+Codepoint 128 not in the range 0-127
 ```
 
 ## Author

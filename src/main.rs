@@ -1,10 +1,8 @@
+use asciir::{run, Args};
 use clap::Parser;
-use asciir::{Args, run};
+use std::process::ExitCode;
 
 // --------------------------------------------------
-fn main() {
-    if let Err(e) = run(Args::parse()) {
-        eprintln!("{e}");
-        std::process::exit(1);
-    }
+fn main() -> ExitCode {
+    run(Args::parse())
 }
