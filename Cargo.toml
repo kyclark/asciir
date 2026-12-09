@@ -6,12 +6,13 @@ authors = ["Ken Youens-Clark <kyclark@gmail.com>"]
 description = "Print ASCII table/values"
 readme = "README.md"
 repository = "https://github.com/kyclark/asciir"
-license-file = "LICENSE"
+license = "BSD-3-Clause"
+categories = ["command-line-utilities", "text-processing"]
+keywords = ["ascii", "codepoint", "table", "character"]
 
 [dependencies]
 anyhow = "1.0.93"
 clap = { version = "4.5.21", features = ["derive"] }
-pretty_assertions = "1.4.0"
 transpose = "0.2.2"
 
 [dev-dependencies]
