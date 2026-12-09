@@ -59,11 +59,9 @@ fn stops_quietly_on_broken_pipe() {
     use std::io::{BufRead, BufReader};
     use std::process::{Command as StdCommand, Stdio};
 
-    // Enough output to overflow the pipe's buffer
-    let args: Vec<String> = (0..300)
-        .flat_map(|_| 33..=126)
-        .map(|n| n.to_string())
-        .collect();
+    // Enough output (135 KB) to overflow the pipe's buffer, from short
+    // arguments: Windows limits a command line to about 32,000 characters.
+    let args = vec!["!"; 15_000];
     let mut child = StdCommand::new(assert_cmd::cargo::cargo_bin(PRG))
         .args(&args)
         .stdout(Stdio::piped())
@@ -77,7 +75,7 @@ fn stops_quietly_on_broken_pipe() {
     // The reader is dropped here, closing the pipe.
     let output = child.wait_with_output().unwrap();
 
-    assert_eq!(first, " 33 = !\n");
+    assert_eq!(first, "  ! = 33\n");
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
 }
